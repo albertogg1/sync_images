@@ -140,3 +140,29 @@ pause
 ```
 
 Puedes combinar esta opción con el Programador de tareas usando `cmd.exe /c "C:\Scripts\sync_fotos.bat"` como programa a ejecutar.
+
+---
+
+## App de escritorio tipo Galería (nuevo)
+
+Además del script de sincronización, se incluye un prototipo `gallery_app.py` para escritorio con interfaz Tkinter:
+
+- Navegación de fotos en carpeta local.
+- Marcado de favoritos persistente en `~/.gallery_app_favorites.json`.
+- Exportación de favoritos a otra carpeta.
+- Soporte básico de Live Photos: si existe un `.mov` con el mismo nombre base, también se exporta.
+- Detección de personas opcional mediante YOLOv8 (`ultralytics`).
+
+### Ejecutar
+
+```bash
+python gallery_app.py
+```
+
+### Dependencias opcionales para detección de personas
+
+```bash
+pip install ultralytics
+```
+
+> Nota: La reproducción *integrada* real de Live Photos (foto + vídeo sincronizados con UX estilo Apple) requiere un stack multimedia más completo (por ejemplo Qt + reproductor embebido y parser HEIC/MOV). Este prototipo hace detección/exportación del par de archivos para preparar ese siguiente paso.
