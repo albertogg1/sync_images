@@ -49,10 +49,10 @@ CONFIG = {
     #   75 -> buen equilibrio para fotos de viaje / recuerdos
     #   80 -> equilibrado (recomendado)
     #   90 -> alta calidad, archivos moderados
-    "quality": 70,  # <- CAMBIA ESTE VALOR
+    "quality": 72,
 
     # Resolucion maxima en pixeles del lado mas largo. None = sin limite
-    "max_size": 1024,
+    "max_size": 1440,
 
     # Mantener metadatos EXIF (fecha, GPS, camara...)
     "keep_exif": True,
