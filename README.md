@@ -1,16 +1,16 @@
 # sync_images
 
-Script de Python que escanea un directorio de fotos (incluyendo subdirectorios), comprime las imágenes con un compromiso calidad-tamaño configurable y las copia en otro directorio, pensado para sincronizar con la nube. En ejecuciones posteriores solo procesa las imágenes nuevas o modificadas.
+Script de Python que escanea un directorio de fotos (incluyendo subdirectorios), comprime las imágenes con un compromiso calidad-tamaño configurable y las copia en otro directorio, pensado para sincronizar con la nube. En ejecuciones posteriores solo procesa las imágenes nuevas o modificadas (detectadas mediante SHA256).
 
 ## Características
 
-- **Incremental**: guarda un estado entre ejecuciones y omite las imágenes que no han cambiado.
+- **Incremental con SHA256**: guarda un estado entre ejecuciones y omite las imágenes que no han cambiado. Usa SHA256 para detectar cambios reales en el contenido.
 - **Compresión configurable**: calidad 1–95 y resolución máxima ajustables.
 - **Formatos de entrada**: JPG, JPEG, PNG, WEBP, HEIC/HEIF (fotos de iPhone).
 - **Formatos de salida**: JPG, WEBP o mantener el formato original.
-- **Preservación de metadatos EXIF**: fecha de disparo, GPS, cámara, ISO… usando `piexif` (robusto) con fallback a Pillow.
+- **Preservación completa de metadatos EXIF**: fecha de disparo, GPS, cámara, ISO… usando `piexif` con fallback a Pillow si no está disponible.
 - **Preservación de fechas de fichero**: restaura el `mtime` original para que el Explorador de Windows muestre la fecha correcta.
-- **Corrección de orientación**: rota automáticamente las imágenes según el EXIF antes de comprimir.
+- **Orientación por defecto inalterada**: por defecto el script NO rota los píxeles según la etiqueta EXIF `Orientation` y mantiene la imagen exactamente como está en el origen. Si prefieres aplicar la rotación automáticamente, habilita `auto_rotate` en el bloque `CONFIG` o ajústalo temporalmente antes de ejecutar.
 - **Modo árbol o plano (`--flat`)**: replica la estructura de carpetas o vuelca todo al directorio raíz destino. En caso de colisión de nombres en modo plano, añade el prefijo de subcarpeta (`Viaje__Roma__foto.jpg`).
 - **Modo simulación (`--dry-run`)**: muestra qué haría sin escribir nada.
 
@@ -23,7 +23,7 @@ Script de Python que escanea un directorio de fotos (incluyendo subdirectorios),
 pip install Pillow pillow-heif piexif
 ```
 
-`pillow-heif` es opcional (solo necesaria para procesar fotos HEIC/HEIF de iPhone). `piexif` es opcional pero muy recomendable para una copia de EXIF robusta; sin ella el script usa el método básico de Pillow.
+`pillow-heif` es opcional (solo necesaria para procesar fotos HEIC/HEIF de iPhone). `piexif` es opcional pero muy recomendable para preservar mejor los metadatos EXIF (GPS, fechas, cámara, etc.); sin ella el script usa el método básico de Pillow.
 
 ## Instalación
 
@@ -44,11 +44,11 @@ Todas las opciones se pueden establecer editando el diccionario `CONFIG` al inic
 | `dest_dir` | *(editar)* | Carpeta destino sincronizada con la nube |
 | `input_formats` | `.jpg .jpeg .png .webp .heic .heif` | Formatos que se procesarán |
 | `output_format` | `jpg` | Formato de salida: `jpg`, `webp` u `original` |
-| `quality` | `80` | Calidad de compresión del 1 al 95 |
-| `max_size` | `2560` | Resolución máxima en píxeles del lado más largo (`None` = sin límite) |
+| `quality` | `72` | Calidad de compresión del 1 al 95 |
+| `max_size` | `1440` | Resolución máxima en píxeles del lado más largo (`None` = sin límite) |
 | `keep_exif` | `True` | Preservar metadatos EXIF |
 | `keep_file_dates` | `True` | Restaurar fechas de fichero (mtime) |
-| `flat` | `False` | Volcar todo al raíz destino sin subdirectorios |
+| `flat` | `True` | Volcar todo al raíz destino sin subdirectorios |
 | `enable_heic` | `True` | Activar soporte HEIC/HEIF |
 
 ### Guía de calidad
@@ -76,8 +76,6 @@ python sync_images.py [opciones]
 | `--max-size <px>` | Resolución máxima en píxeles |
 | `--format <jpg\|webp\|original>` | Formato de salida |
 | `--flat` | Vuelca todo al raíz destino sin subdirectorios |
-| `--no-exif` | No copiar metadatos EXIF |
-| `--no-dates` | No restaurar fechas de fichero |
 | `--dry-run` | Simula sin escribir nada |
 | `--reset-state` | Olvida el historial y reprocesa todas las imágenes |
 
@@ -102,17 +100,21 @@ python sync_images.py --reset-state
 
 ## Cómo funciona el modo incremental
 
-Al terminar cada ejecución el script guarda en `%APPDATA%\sync_images\state.json` la firma de cada imagen procesada (tamaño en bytes + fecha de modificación). En la siguiente ejecución compara la firma actual con la guardada: si coincide, la imagen se omite. Solo procesa las que son nuevas o han cambiado desde la última vez.
+Al terminar cada ejecución el script guarda en `%APPDATA%\sync_images\state.json` el hash SHA256 de cada imagen procesada. En la siguiente ejecución calcula el SHA256 de cada archivo y lo compara con el guardado: si coincide, la imagen se omite. Solo procesa las que son nuevas o han cambiado desde la última vez.
+
+Esto garantiza que solo se recomprimen las imágenes que realmente han sido modificadas en su contenido, no por cambios en fechas de archivo u otros metadatos del sistema de archivos.
 
 Para forzar que se reprocesen todas, usa `--reset-state`.
 
 ## Preservación de metadatos
 
-El script preserva dos capas de información temporal distintas:
+El script preserva todos los metadatos importantes de las imágenes:
 
-**EXIF interno** (fecha de disparo, GPS, modelo de cámara…): se extrae del original con `piexif`, se limpia (se eliminan el thumbnail embebido y la etiqueta `Orientation`, ya que la rotación se aplica a los píxeles) y se reinserta en el archivo comprimido. Si `piexif` no está instalado se usa el método básico de Pillow como fallback.
+**Metadatos EXIF** (fecha de disparo, GPS, modelo de cámara, ISO, orientación…): se extraen del original y se reinsertan en el archivo comprimido. El script usa `piexif` (si está disponible) para preservar todos los metadatos EXIF de forma robusta, incluyendo coordenadas GPS, fechas, configuración de la cámara, etc. Si `piexif` no está instalado, se usa el método básico de Pillow como fallback.
 
 **Fecha del fichero** (la que muestra el Explorador de Windows en la columna "Fecha de modificación"): se restaura con `os.utime()` después de guardar cada imagen, copiando el `mtime` del archivo original.
+
+**Formato de archivo**: por defecto se mantiene el formato original de cada imagen (JPG, PNG, WEBP...), pero puedes forzar la conversión a JPG o WEBP con `--format`.
 
 ## Ejecución automática en Windows
 

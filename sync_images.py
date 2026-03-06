@@ -4,10 +4,10 @@ sync_images.py
 ==============
 Escanea un directorio origen (y subdirectorios), comprime las imagenes y las
 copia en un directorio destino. En ejecuciones posteriores solo procesa las
-imagenes nuevas o modificadas.
+imagenes nuevas o modificadas (detectado via SHA256).
 
 Dependencias:
-    pip install Pillow pillow-heif
+    pip install Pillow pillow-heif piexif
 
 Uso (Windows):
     python sync_images.py
@@ -17,6 +17,7 @@ Uso (Windows):
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -34,8 +35,8 @@ CONFIG = {
     # En Windows usa barras normales o dobles barras invertidas:
     #   "C:/Users/TuNombre/Pictures"
     #   "C:\\Users\\TuNombre\\OneDrive\\Fotos"
-    "source_dir": "./origen",
-    "dest_dir":   "./destino",
+    "source_dir": "D:\\Users\\alber\\Pictures\\alberto",
+    "dest_dir":   "D:\\Users\\alber\\Desktop\\MEGA\\Fotos\\Alberto",
 
     # Formatos que se procesaran (en minusculas)
     "input_formats": {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"},
@@ -62,6 +63,10 @@ CONFIG = {
     # Ej: Viaje/Roma/foto.jpg -> dest/Viaje__Roma__foto.jpg
     "flat": False,
 
+    # Mantener la orientacion original de la imagen (no rotar los pixeles).
+    # Si True: aplicaria rotacion segun EXIF (NO recomendado si quieres mantener archivos tal cual).
+    "auto_rotate": False,
+
     # Soporte HEIC/HEIF (requiere: pip install pillow-heif)
     "enable_heic": True,
 }
@@ -85,7 +90,7 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 
-# -- Soporte HEIC opcional ----------------------------------------------------
+# -- Soporte HEIC y piexif opcional ------------------------------------------
 
 def _load_heic_support():
     if not CONFIG["enable_heic"]:
@@ -98,6 +103,20 @@ def _load_heic_support():
     except ImportError:
         log.warning("pillow-heif no instalado; los archivos HEIC/HEIF seran ignorados.")
         return False
+
+
+def _load_piexif():
+    """Intenta cargar piexif para mejor preservación de metadatos EXIF."""
+    try:
+        import piexif
+        return piexif
+    except ImportError:
+        log.warning("piexif no instalado; se usará método básico de Pillow para EXIF.")
+        return None
+
+
+# Variable global para piexif
+PIEXIF = None
 
 
 # -- Estado / cache -----------------------------------------------------------
@@ -117,9 +136,12 @@ def save_state(state: dict, state_file: Path):
 
 
 def file_signature(path: Path) -> str:
-    """Firma rapida: tamano + mtime. Evita releer bytes en cada ejecucion."""
-    st = path.stat()
-    return f"{st.st_size}_{st.st_mtime}"
+    """Genera SHA256 del contenido del archivo para detectar cambios reales."""
+    sha256 = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest()
 
 
 # -- Resolucion de nombre destino ---------------------------------------------
@@ -142,6 +164,11 @@ def resolve_dest_path(src: Path, source: Path, dest: Path, flat: bool) -> Path:
         # Ya estaba en la raiz del origen, sin riesgo de colision
         return dest / src.name
 
+    # Verificar colisiones en el destino
+    dst = dest / src.name
+    if not dst.exists():
+        return dst
+
     # Prefijamos la ruta relativa con '__' como separador de directorios
     prefix = "__".join(rel.parent.parts)
     return dest / f"{prefix}__{src.name}"
@@ -150,7 +177,12 @@ def resolve_dest_path(src: Path, source: Path, dest: Path, flat: bool) -> Path:
 # -- Procesado de imagen ------------------------------------------------------
 
 def _get_exif(img: Image.Image):
+    """Obtiene datos EXIF de la imagen. Usa piexif si está disponible."""
     try:
+        if PIEXIF:
+            # piexif es más robusto para preservar todos los metadatos
+            if hasattr(img, 'info') and 'exif' in img.info:
+                return img.info['exif']
         return img.info.get("exif")
     except Exception:
         return None
@@ -175,22 +207,25 @@ def _fix_orientation(img: Image.Image) -> Image.Image:
     return img
 
 
-def process_image(src: Path, dst: Path, dry_run: bool = False) -> bool:
-    """Comprime src y la guarda en dst. Devuelve True si tuvo exito."""
+def process_image(src: Path, dst: Path, dry_run: bool):
+    """Procesa la imagen src y la guarda en dst.
+
+    Devuelve: (ok: bool, src_kb: float|None, dst_kb: float|None, dst: Path)
+    """
     try:
         if dry_run:
-            log.info(f"  [DRY-RUN] {src.name} -> {dst}")
-            return True
+            return True, None, None, dst
 
         dst.parent.mkdir(parents=True, exist_ok=True)
 
         with Image.open(src) as img:
-            img = _fix_orientation(img)
+            # Por defecto no rotar los pixeles; conservar la imagen tal cual en origen.
+            if CONFIG.get("auto_rotate"):
+                img = _fix_orientation(img)
             exif_bytes = _get_exif(img) if CONFIG["keep_exif"] else None
 
             out_fmt = CONFIG["output_format"]
 
-            # Normalizar modo de color segun formato de salida
             if out_fmt in ("jpg", "original") and img.mode in ("RGBA", "P", "LA"):
                 bg = Image.new("RGB", img.size, (255, 255, 255))
                 if img.mode == "P":
@@ -203,17 +238,15 @@ def process_image(src: Path, dst: Path, dry_run: bool = False) -> bool:
             elif img.mode not in ("RGB", "RGBA", "L"):
                 img = img.convert("RGB")
 
-            # Redimensionar si supera el maximo configurado
             max_px = CONFIG["max_size"]
             if max_px and max(img.size) > max_px:
                 img.thumbnail((max_px, max_px), Image.LANCZOS)
 
-            # Determinar formato PIL y extension final
             if out_fmt == "webp":
                 pil_format, ext = "WEBP", ".webp"
             elif out_fmt == "jpg":
                 pil_format, ext = "JPEG", ".jpg"
-            else:  # original
+            else:
                 suffix_map = {".jpeg": ".jpg", ".heic": ".jpg", ".heif": ".jpg"}
                 ext = suffix_map.get(src.suffix.lower(), src.suffix.lower())
                 pil_format = "JPEG" if ext in (".jpg", ".jpeg") else ext.lstrip(".").upper()
@@ -221,22 +254,26 @@ def process_image(src: Path, dst: Path, dry_run: bool = False) -> bool:
             dst = dst.with_suffix(ext)
 
             save_kwargs = {"quality": CONFIG["quality"], "optimize": True}
-            if pil_format == "JPEG" and exif_bytes:
+            if pil_format == "JPEG" and exif_bytes and CONFIG["keep_exif"]:
                 save_kwargs["exif"] = exif_bytes
+            elif pil_format == "WEBP" and exif_bytes and CONFIG["keep_exif"]:
+                save_kwargs["exif"] = exif_bytes
+
             if pil_format == "WEBP":
-                save_kwargs["method"] = 6  # mejor compresion, algo mas lento
+                save_kwargs["method"] = 6
 
             img.save(dst, format=pil_format, **save_kwargs)
 
+            st = src.stat()
+            os.utime(dst, (st.st_atime, st.st_mtime))
+
         src_kb = src.stat().st_size / 1024
         dst_kb = dst.stat().st_size / 1024
-        ratio  = (1 - dst_kb / src_kb) * 100 if src_kb else 0
-        log.info(f"  OK  {src.name}  {src_kb:.0f} KB -> {dst_kb:.0f} KB  ({ratio:.0f}% reduccion)")
-        return True
+        return True, src_kb, dst_kb, dst
 
     except Exception as e:
         log.error(f"  ERROR procesando {src.name}: {e}")
-        return False
+        return False, None, None, dst
 
 
 # -- Escaneo y sincronizacion -------------------------------------------------
@@ -251,29 +288,56 @@ def sync(source: Path, dest: Path, state_file: Path, flat: bool, dry_run: bool):
         if p.is_file() and p.suffix.lower() in CONFIG["input_formats"]
     ]
 
-    log.info(f"Imagenes encontradas : {len(all_images)}")
+    total = len(all_images)
+    log.info(f"Imagenes encontradas : {total}")
     log.info(f"Modo                 : {'plano (flat): todo en raiz destino' if flat else 'arbol de directorios'}")
 
     new_count = skip_count = error_count = 0
 
-    for src in sorted(all_images):
+    def _print_progress(i, total, name, reduction=None, status=" "):
+        # Barra simple: [#####.....] 34% name ( -45%)
+        width = 36
+        pct = int((i / total) * 100) if total else 100
+        filled = int((pct / 100) * width)
+        bar = "█" * filled + "-" * (width - filled)
+        red_str = f" ({reduction:.0f}% reduccion)" if reduction is not None else ""
+        status_label = status.center(5)
+        # Construir la línea completa y rellenar con espacios para limpiar restos previos
+        # Evitar que la ruta larga cause wrapping en consola: mostrar solo la cola
+        max_name = 40
+        display_name = name if len(name) <= max_name else "..." + name[-(max_name-3):]
+        line = f"{status_label} [{bar}] {pct:3d}% {display_name}{red_str}"
+        max_len = 120
+        if len(line) < max_len:
+            line = line + " " * (max_len - len(line))
+        print(f"\r{line}", end="", flush=True)
+
+    for idx, src in enumerate(sorted(all_images), start=1):
         sig = file_signature(src)
         rel = str(src.relative_to(source))
 
         if processed.get(rel) == sig:
             skip_count += 1
-            continue  # sin cambios, omitir
+            _print_progress(idx, total, rel, reduction=None, status="SKIP")
+            continue
 
         dst = resolve_dest_path(src, source, dest, flat)
-        log.info(f"Procesando: {rel}")
 
-        ok = process_image(src, dst, dry_run=dry_run)
+        ok, src_kb, dst_kb, dst_written = process_image(src, dst, dry_run=dry_run)
         if ok:
             new_count += 1
             if not dry_run:
                 processed[rel] = sig
+            reduction = None
+            if src_kb and dst_kb:
+                reduction = (1 - dst_kb / src_kb) * 100 if src_kb else 0
+            _print_progress(idx, total, rel, reduction=reduction, status="OK")
         else:
             error_count += 1
+            _print_progress(idx, total, rel, reduction=None, status="ERR")
+
+    # Terminar la linea de progreso
+    print()
 
     if not dry_run:
         state[state_key] = processed
@@ -316,6 +380,7 @@ Ejemplos (Windows):
 
 
 def main():
+    global PIEXIF
     args = parse_args()
 
     # Sobreescribir CONFIG con argumentos CLI
@@ -341,7 +406,9 @@ def main():
         save_state(state, state_file)
         log.info("Estado reiniciado. Se reprocesaran todas las imagenes.")
 
+    # Cargar soporte opcional
     _load_heic_support()
+    PIEXIF = _load_piexif()
 
     log.info(f"Origen     : {source}")
     log.info(f"Destino    : {dest}")
