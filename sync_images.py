@@ -313,10 +313,32 @@ def sync(source: Path, dest: Path, state_file: Path, flat: bool, dry_run: bool):
         print(f"\r{line}", end="", flush=True)
 
     for idx, src in enumerate(sorted(all_images), start=1):
-        sig = file_signature(src)
+        # Fast check: compare mtime and size first to avoid hashing unchanged files
         rel = str(src.relative_to(source))
+        try:
+            st = src.stat()
+        except Exception:
+            # If we cannot stat the file, fall back to attempting processing
+            st = None
 
-        if processed.get(rel) == sig:
+        prev = processed.get(rel)
+        if st is not None and isinstance(prev, dict):
+            if prev.get("mtime") == st.st_mtime and prev.get("size") == st.st_size:
+                skip_count += 1
+                _print_progress(idx, total, rel, reduction=None, status="SKIP")
+                continue
+
+        # Either we don't have mtime/size info or they changed — compute hash
+        sig = file_signature(src)
+
+        # Support older state format where processed[rel] was just the hash string
+        prev_hash = None
+        if isinstance(prev, dict):
+            prev_hash = prev.get("hash")
+        else:
+            prev_hash = prev
+
+        if prev_hash == sig:
             skip_count += 1
             _print_progress(idx, total, rel, reduction=None, status="SKIP")
             continue
