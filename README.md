@@ -198,4 +198,3 @@ Si prefieres no activar el venv en el shell, puedes ejecutar directamente el int
 ```
 
 ---
-Si quieres, puedo añadir un `requirements.txt` y un breve `README` de instalación automatizada. ¿Lo añado? 
