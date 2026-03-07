@@ -142,3 +142,60 @@ pause
 ```
 
 Puedes combinar esta opción con el Programador de tareas usando `cmd.exe /c "C:\Scripts\sync_fotos.bat"` como programa a ejecutar.
+
+## Interfaz gráfica (PyQt)
+
+Se ha añadido una pequeña GUI basada en PyQt para usar el script de forma interactiva: `sync_images_gui.py`.
+
+- Requisitos adicionales:
+
+```
+pip install PyQt6
+```
+
+- Ejecutar la interfaz:
+
+```powershell
+python sync_images_gui.py
+```
+
+La GUI permite seleccionar origen y destino, ajustar calidad, tamaño máximo, formato de salida y opciones (flat, mantener EXIF, auto-rotate, soporte HEIC, dry-run, reset state). Incluye barra de progreso, log en pantalla y botón para cancelar.
+
+### Log de errores
+
+Si durante la ejecución hay errores al procesar imágenes, la GUI genera un archivo de log con las entradas fallidas. Por defecto se guarda en la carpeta de estado (la misma que contiene `%APPDATA%\sync_images\state.json`).
+
+Nombre de archivo: `errors_YYYYMMDD_HHMMSS.log`.
+
+También puedes elegir una carpeta personalizada desde la interfaz (desactiva "Usar ubicación por defecto (%APPDATA%)" y selecciona la carpeta deseada).
+
+## Entorno virtual (recomendado)
+
+Se recomienda usar un `venv` para aislar dependencias. Ejemplos (Windows):
+
+PowerShell:
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -U pip
+python -m pip install Pillow pillow-heif piexif PyQt6
+python sync_images_gui.py
+```
+
+CMD:
+```cmd
+python -m venv .venv
+.\.venv\Scripts\activate.bat
+python -m pip install -U pip
+python -m pip install Pillow pillow-heif piexif PyQt6
+python sync_images_gui.py
+```
+
+Si prefieres no activar el venv en el shell, puedes ejecutar directamente el intérprete del venv:
+
+```powershell
+.venv\Scripts\python.exe sync_images_gui.py
+```
+
+---
+Si quieres, puedo añadir un `requirements.txt` y un breve `README` de instalación automatizada. ¿Lo añado? 
