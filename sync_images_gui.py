@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import sys
+import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
@@ -158,7 +159,7 @@ class SyncWorker(QThread):
         cfg = self.config
         try:
             if cfg["dry_run"]:
-                return True, None, None, dst
+                return True, None, None, dst, None
 
             dst.parent.mkdir(parents=True, exist_ok=True)
 
@@ -209,10 +210,11 @@ class SyncWorker(QThread):
 
             src_kb = src.stat().st_size / 1024
             dst_kb = dst.stat().st_size / 1024
-            return True, src_kb, dst_kb, dst
+            return True, src_kb, dst_kb, dst, None
         except Exception as e:
-            self.log_msg.emit(f"ERROR procesando {src.name}: {e}")
-            return False, None, None, dst
+            err = str(e)
+            self.log_msg.emit(f"ERROR procesando {src.name}: {err}")
+            return False, None, None, dst, err
 
     # -- main thread entry point ---------------------------------------------
 
@@ -236,6 +238,9 @@ class SyncWorker(QThread):
 
         heic_ok = _load_heic_support(cfg.get("enable_heic", True))
         self._piexif = _load_piexif()
+
+        # recolectar errores (rel_path, abs_path, mensaje)
+        self._errors = []
 
         if heic_ok:
             self.log_msg.emit("Soporte HEIC/HEIF activado.")
@@ -282,7 +287,7 @@ class SyncWorker(QThread):
                 continue
 
             dst = resolve_dest_path(src, source, dest, flat)
-            ok, src_kb, dst_kb, _ = self._process_image(src, dst)
+            ok, src_kb, dst_kb, _, err_msg = self._process_image(src, dst)
 
             if ok:
                 new_count += 1
@@ -295,12 +300,42 @@ class SyncWorker(QThread):
             else:
                 error_count += 1
                 self.file_done.emit(rel, "ERR", None)
+                # registrar para volcar log al final
+                self._errors.append((rel, str(src), err_msg or ""))
 
             self.progress.emit(idx, total)
 
         if not cfg["dry_run"] and not self._cancel:
             state[state_key] = processed
             save_state(state, state_file)
+
+        # Volcar archivo de log con errores si los hubo
+        try:
+            if self._errors:
+                ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                logname = f"errors_{ts}.log"
+                if cfg.get("use_default_log", True):
+                    state_file = _default_state_file()
+                    log_dir = state_file.parent
+                else:
+                    try:
+                        log_dir = Path(cfg.get("log_dir", ".")).expanduser().resolve()
+                    except Exception:
+                        log_dir = Path(cfg.get("dest_dir", "."))
+
+                logpath = log_dir / logname
+                logpath.parent.mkdir(parents=True, exist_ok=True)
+                with open(logpath, "w", encoding="utf-8") as fh:
+                    fh.write(f"Error log generated: {datetime.datetime.now().isoformat()}\n")
+                    fh.write(f"Source: {cfg.get('source_dir')}\n")
+                    fh.write(f"Dest:   {cfg.get('dest_dir')}\n")
+                    fh.write(f"Log dir default used: {cfg.get('use_default_log')}\n")
+                    fh.write("-"*60 + "\n")
+                    for rel, abs_path, msg in self._errors:
+                        fh.write(f"{rel}\t{abs_path}\t{msg}\n")
+                self.log_msg.emit(f"Log de errores escrito en: {logpath}")
+        except Exception as e:
+            self.log_msg.emit(f"ERROR escribiendo log de errores: {e}")
 
         self.log_msg.emit("-" * 50)
         self.log_msg.emit(f"Procesadas : {new_count}")
@@ -430,6 +465,28 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(grp_opts)
 
+        # -- Log settings ----------------------------------------------------
+        grp_log = QGroupBox("Registro de errores")
+        ll = QHBoxLayout(grp_log)
+
+        self.chk_default_log = QCheckBox("Usar ubicación por defecto (%APPDATA%)")
+        self.chk_default_log.setChecked(True)
+        self.chk_default_log.toggled.connect(self._on_toggle_default_log)
+        ll.addWidget(self.chk_default_log)
+
+        self.txt_log_dir = QLineEdit(str(_default_state_file().parent))
+        self.txt_log_dir.setEnabled(False)
+        self.txt_log_dir.setMinimumWidth(300)
+        ll.addWidget(self.txt_log_dir, 1)
+        btn_log = QPushButton("…")
+        btn_log.setFixedWidth(32)
+        btn_log.setEnabled(False)
+        btn_log.clicked.connect(lambda: self._browse(self.txt_log_dir))
+        self._btn_log_browse = btn_log
+        ll.addWidget(btn_log)
+
+        layout.addWidget(grp_log)
+
         # -- Progress -------------------------------------------------------
         self.progress_bar = QProgressBar()
         self.progress_bar.setValue(0)
@@ -478,6 +535,8 @@ class MainWindow(QMainWindow):
             "enable_heic": self.chk_heic.isChecked(),
             "dry_run": self.chk_dry.isChecked(),
             "reset_state": self.chk_reset.isChecked(),
+            "use_default_log": self.chk_default_log.isChecked(),
+            "log_dir": self.txt_log_dir.text().strip(),
         }
 
     def _set_running(self, running: bool):
@@ -494,6 +553,9 @@ class MainWindow(QMainWindow):
         self.chk_heic.setEnabled(not running)
         self.chk_dry.setEnabled(not running)
         self.chk_reset.setEnabled(not running)
+        self.chk_default_log.setEnabled(not running)
+        self.txt_log_dir.setEnabled(not running and not self.chk_default_log.isChecked())
+        self._btn_log_browse.setEnabled(not running and not self.chk_default_log.isChecked())
 
     # -- slots --------------------------------------------------------------
 
@@ -520,6 +582,10 @@ class MainWindow(QMainWindow):
 
     def _on_log(self, msg: str):
         self.log_area.append(msg)
+
+    def _on_toggle_default_log(self, checked: bool):
+        self.txt_log_dir.setEnabled(not checked)
+        self._btn_log_browse.setEnabled(not checked)
 
     def _on_progress(self, current: int, total: int):
         self.progress_bar.setMaximum(total)
