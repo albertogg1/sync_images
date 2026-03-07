@@ -1,3 +1,7 @@
 .venv
 __pycache__/
 *.pyc
+
+dist/
+build/
+sync_images_gui.spec
