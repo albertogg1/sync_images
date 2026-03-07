@@ -1,0 +1,325 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>576</width>
+    <height>600</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Sync Images</string>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QVBoxLayout" name="verticalLayout">
+    <property name="spacing">
+     <number>8</number>
+    </property>
+    <item>
+     <widget class="QGroupBox" name="grp_dirs">
+      <property name="title">
+       <string>Directorios</string>
+      </property>
+      <layout class="QVBoxLayout" name="vbox_dirs">
+       <item>
+        <layout class="QHBoxLayout" name="hbox_src">
+         <item>
+          <widget class="QLabel" name="label_source">
+           <property name="text">
+            <string>Origen:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="txt_source">
+           <property name="text">
+            <string>D:\\Users\\alber\\Pictures\\alberto</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_src">
+           <property name="text">
+            <string>…</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="hbox_dst">
+         <item>
+          <widget class="QLabel" name="label_dest">
+           <property name="text">
+            <string>Destino:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="txt_dest">
+           <property name="text">
+            <string>D:\\Users\\alber\\Desktop\\MEGA\\Fotos\\Alberto</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_dst">
+           <property name="text">
+            <string>…</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <widget class="QGroupBox" name="grp_comp">
+      <property name="title">
+       <string>Compresión</string>
+      </property>
+      <layout class="QHBoxLayout" name="hbox_comp">
+       <item>
+        <layout class="QVBoxLayout" name="vbox_quality">
+         <item>
+          <widget class="QLabel" name="label_quality">
+           <property name="text">
+            <string>Calidad:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="hbox_quality">
+           <item>
+            <widget class="QSlider" name="slider_quality">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>95</number>
+             </property>
+             <property name="value">
+              <number>72</number>
+             </property>
+             <property name="orientation">
+              <enum>Qt::Horizontal</enum>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="lbl_quality_val">
+             <property name="text">
+              <string>72</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QVBoxLayout" name="vbox_max">
+         <item>
+          <widget class="QLabel" name="label_max">
+           <property name="text">
+            <string>Max px (lado largo):</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QSpinBox" name="spin_max">
+           <property name="minimum">
+            <number>0</number>
+           </property>
+           <property name="maximum">
+            <number>10000</number>
+           </property>
+           <property name="value">
+            <number>1440</number>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QVBoxLayout" name="vbox_format">
+         <item>
+          <widget class="QLabel" name="label_format">
+           <property name="text">
+            <string>Formato salida:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="combo_format">
+           <item>
+            <property name="text">
+             <string>jpg</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>webp</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>original</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <widget class="QGroupBox" name="grp_opts">
+      <property name="title">
+       <string>Opciones</string>
+      </property>
+      <layout class="QHBoxLayout" name="hbox_opts">
+       <item>
+        <widget class="QCheckBox" name="chk_flat">
+         <property name="text">
+          <string>Modo plano (flat)</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="chk_exif">
+         <property name="text">
+          <string>Mantener EXIF</string>
+         </property>
+         <property name="checked">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="chk_rotate">
+         <property name="text">
+          <string>Auto-rotar</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="chk_heic">
+         <property name="text">
+          <string>Soporte HEIC</string>
+         </property>
+         <property name="checked">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="chk_dry">
+         <property name="text">
+          <string>Dry-run</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="chk_reset">
+         <property name="text">
+          <string>Reset estado</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <widget class="QProgressBar" name="progress_bar">
+      <property name="value">
+       <number>0</number>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QTextEdit" name="log_area">
+      <property name="readOnly">
+       <bool>true</bool>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QGroupBox" name="grp_log">
+      <property name="title">
+       <string>Registro de errores</string>
+      </property>
+      <layout class="QHBoxLayout" name="hbox_log">
+       <item>
+        <widget class="QCheckBox" name="chk_default_log">
+         <property name="text">
+          <string>Usar ubicación por defecto (%APPDATA%)</string>
+         </property>
+         <property name="checked">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLineEdit" name="txt_log_dir">
+         <property name="enabled">
+          <bool>false</bool>
+         </property>
+         <property name="text">
+          <string/>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QPushButton" name="btn_log">
+         <property name="enabled">
+          <bool>false</bool>
+         </property>
+         <property name="text">
+          <string>…</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
+     <layout class="QHBoxLayout" name="hbox_buttons">
+      <item>
+       <widget class="QPushButton" name="btn_start">
+        <property name="text">
+         <string>▶  Iniciar sincronización</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="btn_cancel">
+        <property name="text">
+         <string>■  Cancelar</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+   </layout>
+  </widget>
+  <widget class="QMenuBar" name="menubar">
+   <property name="geometry">
+    <rect>
+     <x>0</x>
+     <y>0</y>
+     <width>576</width>
+     <height>21</height>
+    </rect>
+   </property>
+  </widget>
+  <widget class="QStatusBar" name="statusbar"/>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
