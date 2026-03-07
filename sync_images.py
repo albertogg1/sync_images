@@ -23,6 +23,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+import concurrent.futures
 
 from PIL import Image, ExifTags
 
@@ -276,6 +277,54 @@ def process_image(src: Path, dst: Path, dry_run: bool):
         return False, None, None, dst
 
 
+def _process_image_worker(src_path: str, dst_path: str, rel: str, dry_run: bool):
+    """Worker function executed in a separate process.
+
+    Returns: (rel, ok, src_kb, dst_kb, dst_written, sig, mtime, size, err_msg)
+    """
+    # Ensure optional libs are loaded in worker process
+    try:
+        _load_heic_support()
+    except Exception:
+        pass
+    global PIEXIF
+    try:
+        PIEXIF = _load_piexif()
+    except Exception:
+        PIEXIF = None
+
+    src = Path(src_path)
+    dst = Path(dst_path)
+    sig = None
+    mtime = None
+    size = None
+    try:
+        try:
+            st = src.stat()
+            mtime = st.st_mtime
+            size = st.st_size
+        except Exception:
+            st = None
+
+        sig = file_signature(src)
+
+        ok, src_kb, dst_kb, dst_written = process_image(src, dst, dry_run=dry_run)
+
+        try:
+            st2 = src.stat()
+            mtime = st2.st_mtime
+            size = st2.st_size
+        except Exception:
+            pass
+
+        if ok:
+            return (rel, True, src_kb, dst_kb, str(dst_written), sig, mtime, size, None)
+        return (rel, False, None, None, str(dst), sig, mtime, size, "process_error")
+
+    except Exception as e:
+        return (rel, False, None, None, str(dst), sig, mtime, size, str(e))
+
+
 # -- Escaneo y sincronizacion -------------------------------------------------
 
 def sync(source: Path, dest: Path, state_file: Path, flat: bool, dry_run: bool):
@@ -312,13 +361,14 @@ def sync(source: Path, dest: Path, state_file: Path, flat: bool, dry_run: bool):
             line = line + " " * (max_len - len(line))
         print(f"\r{line}", end="", flush=True)
 
+    # Collect tasks after fast pre-check; then process in parallel
+    tasks = []  # list of (idx, src_path, dst_path, rel)
     for idx, src in enumerate(sorted(all_images), start=1):
         # Fast check: compare mtime and size first to avoid hashing unchanged files
         rel = str(src.relative_to(source))
         try:
             st = src.stat()
         except Exception:
-            # If we cannot stat the file, fall back to attempting processing
             st = None
 
         prev = processed.get(rel)
@@ -328,8 +378,12 @@ def sync(source: Path, dest: Path, state_file: Path, flat: bool, dry_run: bool):
                 _print_progress(idx, total, rel, reduction=None, status="SKIP")
                 continue
 
-        # Either we don't have mtime/size info or they changed — compute hash
-        sig = file_signature(src)
+        # Either we don't have mtime/size info or they changed — compute hash check
+        sig = None
+        try:
+            sig = file_signature(src)
+        except Exception:
+            sig = None
 
         # Support older state format where processed[rel] was just the hash string
         prev_hash = None
@@ -338,25 +392,93 @@ def sync(source: Path, dest: Path, state_file: Path, flat: bool, dry_run: bool):
         else:
             prev_hash = prev
 
-        if prev_hash == sig:
+        if sig is not None and prev_hash == sig:
             skip_count += 1
             _print_progress(idx, total, rel, reduction=None, status="SKIP")
             continue
 
         dst = resolve_dest_path(src, source, dest, flat)
+        tasks.append((idx, str(src), str(dst), rel))
 
-        ok, src_kb, dst_kb, dst_written = process_image(src, dst, dry_run=dry_run)
-        if ok:
-            new_count += 1
-            if not dry_run:
-                processed[rel] = sig
-            reduction = None
-            if src_kb and dst_kb:
-                reduction = (1 - dst_kb / src_kb) * 100 if src_kb else 0
-            _print_progress(idx, total, rel, reduction=reduction, status="OK")
-        else:
-            error_count += 1
-            _print_progress(idx, total, rel, reduction=None, status="ERR")
+    # If no tasks to process, finish early
+    if not tasks:
+        # End progress line
+        print()
+        if not dry_run:
+            state[state_key] = processed
+            save_state(state, state_file)
+        log.info("-" * 55)
+        log.info(f"Procesadas : {new_count}")
+        log.info(f"Omitidas   : {skip_count}  (sin cambios desde la ultima ejecucion)")
+        log.info(f"Errores    : {error_count}")
+        log.info("-" * 55)
+        return
+
+    # Decide number of workers
+    cpu_count = os.cpu_count() or 1
+    workers = min(4, cpu_count)
+
+    # Process with ProcessPoolExecutor
+    done_count = 0
+    futures = {}
+    try:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as ex:
+            for idx, src_str, dst_str, rel in tasks:
+                fut = ex.submit(_process_image_worker, src_str, dst_str, rel, dry_run)
+                futures[fut] = (idx, rel)
+
+            for fut in concurrent.futures.as_completed(futures):
+                rel = futures[fut][1]
+                done_count += 1
+                try:
+                    (rel_ret, ok, src_kb, dst_kb, dst_written, sig, mtime, size, err_msg) = fut.result()
+                except Exception as e:
+                    ok = False
+                    src_kb = dst_kb = None
+                    dst_written = None
+                    sig = None
+                    mtime = size = None
+                    err_msg = str(e)
+                    log.error(f"Worker exception for {rel}: {err_msg}")
+
+                i = skip_count + done_count
+                if ok:
+                    new_count += 1
+                    if not dry_run:
+                        # store detailed state for faster pre-check next run
+                        processed[rel_ret] = {"hash": sig, "mtime": mtime, "size": size}
+                    reduction = None
+                    if src_kb and dst_kb:
+                        reduction = (1 - dst_kb / src_kb) * 100 if src_kb else 0
+                    _print_progress(i, total, rel_ret, reduction=reduction, status="OK")
+                else:
+                    error_count += 1
+                    _print_progress(i, total, rel, reduction=None, status="ERR")
+
+    except Exception as e:
+        # Fallback: process sequentially if parallel execution fails for any reason
+        log.warning(f"Parallel processing failed, falling back to sequential: {e}")
+        for idx, src_str, dst_str, rel in tasks:
+            src = Path(src_str)
+            dst = Path(dst_str)
+            ok, src_kb, dst_kb, dst_written = process_image(src, dst, dry_run=dry_run)
+            done_count += 1
+            i = skip_count + done_count
+            if ok:
+                new_count += 1
+                if not dry_run:
+                    try:
+                        st = src.stat()
+                        processed[rel] = {"hash": file_signature(src), "mtime": st.st_mtime, "size": st.st_size}
+                    except Exception:
+                        processed[rel] = file_signature(src)
+                reduction = None
+                if src_kb and dst_kb:
+                    reduction = (1 - dst_kb / src_kb) * 100 if src_kb else 0
+                _print_progress(i, total, rel, reduction=reduction, status="OK")
+            else:
+                error_count += 1
+                _print_progress(i, total, rel, reduction=None, status="ERR")
 
     # Terminar la linea de progreso
     print()
